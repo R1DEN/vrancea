@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vrancea Slab 3D — Romania & Moldova Seismic Visualizer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+</head>
+<body>
+  <div id="viewport"></div>
+  <div id="labels-layer" aria-hidden="true"></div>
+
+  <!-- Top Observatory Bar -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="2 12 6 12 9 4 13 20 16 12 22 12" />
+        </svg>
+      </div>
+      <div>
+        <h1>Vrancea Subducted Slab</h1>
+        <p class="subtitle">1:1 km Scale • Natural Earth 10m • 3D Q-Ray Shielding</p>
+      </div>
+    </div>
+
+    <div class="quake-nav-wrap">
+      <div class="era-switch" role="tablist" aria-label="Earthquake Era">
+        <button class="era-btn active" data-era="historic" role="tab" aria-selected="true">1940–90</button>
+        <button class="era-btn" data-era="modern" role="tab" aria-selected="false">Post-90 (7)</button>
+      </div>
+      <nav class="quake-tabs" id="quake-tabs" aria-label="Historical and Modern Earthquakes"></nav>
+    </div>
+
+    <div class="cam-presets" aria-label="Camera Views">
+      <button class="cam-btn active" data-cam="overview" title="Oblique 3D overview">Overview</button>
+      <button class="cam-btn" data-cam="slab" title="Inspect the single fixed Vrancea slab and internal fault slip">Slab</button>
+      <button class="cam-btn" data-cam="crossSection" title="Along-strike view: Bucharest (left) — Slab — Chișinău (right)">SW–NE</button>
+      <button class="cam-btn" data-cam="qWedge" title="View curved Transylvanian Low-Q mantle wedge shielding Cluj-Napoca">Q-Wedge</button>
+      <button class="cam-btn" data-cam="topDown" title="Top-down macroseismic intensity map">Map</button>
+      <button class="icon-btn" id="btn-toggle-panel" title="Toggle Inspector Panel" aria-expanded="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="2" />
+          <line x1="15" y1="3" x2="15" y2="21" />
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Right Collapsible Geophysical Inspector -->
+  <aside class="inspector" id="inspector">
+    <div class="insp-header">
+      <div>
+        <h2 id="q-title">March 4, 1977</h2>
+        <div class="q-date" id="q-time">19:22 UTC (21:22 local)</div>
+      </div>
+      <div class="mw-badge" id="q-mw">M<sub>w</sub> 7.4</div>
+    </div>
+
+    <div class="telemetry-grid">
+      <div class="tel-cell">
+        <span class="tel-label">Depth</span>
+        <span class="tel-val" id="q-depth">94 km</span>
+      </div>
+      <div class="tel-cell">
+        <span class="tel-label">Strike / Dip / Rake</span>
+        <span class="tel-val" id="q-sdr">220° / 68° / 85°</span>
+      </div>
+      <div class="tel-cell">
+        <span class="tel-label">Fault Slip / Moment</span>
+        <span class="tel-val" id="q-slip">~3.1 m</span>
+      </div>
+      <div class="tel-cell">
+        <span class="tel-label">Local M<sub>L</sub> / Source</span>
+        <span class="tel-val" id="q-rupt">—</span>
+      </div>
+    </div>
+    <div class="fault-style-pill" id="q-style">Multi-Shock Reverse Cascade • GCMT</div>
+
+    <section class="insp-section">
+      <h3>Rupture Cascade (Asperities &amp; Moment Share)</h3>
+      <div class="subevent-list" id="subevent-list"></div>
+    </section>
+
+    <section class="insp-section">
+      <h3>Why it hit where it did</h3>
+      <p id="q-summary"></p>
+    </section>
+
+    <section class="insp-section">
+      <h3>Internal Slab Shear (Single Fixed Slab)</h3>
+      <p id="q-slab-motion"></p>
+    </section>
+
+    <section class="insp-section">
+      <h3>3-Way City &amp; Q-Shielding Comparison</h3>
+      <div class="city-compare">
+        <div class="cmp-row buc">
+          <div class="cmp-name">Bucharest <span class="dir-tag">SW · High-Q Moesian</span></div>
+          <div class="cmp-val" id="cmp-buc">—</div>
+        </div>
+        <div class="cmp-row chi">
+          <div class="cmp-name">Chișinău <span class="dir-tag">NE · High-Q Platform</span></div>
+          <div class="cmp-val" id="cmp-chi">—</div>
+        </div>
+        <div class="cmp-row cluj">
+          <div class="cmp-name">Cluj-Napoca <span class="dir-tag">NW · Low-Q Wedge</span></div>
+          <div class="cmp-val" id="cmp-cluj">—</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="insp-section controls-section">
+      <h3>Visualization</h3>
+
+      <label class="slider-row">
+        <span>Surface Opacity</span>
+        <span class="mono-val" id="val-opacity">74%</span>
+        <input type="range" id="rng-opacity" min="0.10" max="0.96" step="0.02" value="0.74" />
+      </label>
+
+      <label class="slider-row">
+        <span>Slab Slip Exaggeration</span>
+        <span class="mono-val" id="val-slip">×3000</span>
+        <input type="range" id="rng-slip" min="0.4" max="3.4" step="0.1" value="1.85" />
+      </label>
+
+      <div class="toggle-grid">
+        <label class="chk">
+          <input type="checkbox" id="chk-doppler" checked />
+          <span>Doppler Wavelet Bunching Rings</span>
+        </label>
+        <label class="chk">
+          <input type="checkbox" id="chk-waves" checked />
+          <span>3D P &amp; S Wavefronts (Q-Quenched)</span>
+        </label>
+        <label class="chk">
+          <input type="checkbox" id="chk-rays" checked />
+          <span>3D Ray Paths &amp; Live S-Pulses</span>
+        </label>
+        <label class="chk">
+          <input type="checkbox" id="chk-backarc" checked />
+          <span>Curved Low-Q Mantle Wedge</span>
+        </label>
+        <label class="chk">
+          <input type="checkbox" id="chk-peak" checked />
+          <span>Peak MSK Footprint</span>
+        </label>
+        <label class="chk">
+          <input type="checkbox" id="chk-lobes" />
+          <span>S-Wave Radiation Lobes</span>
+        </label>
+      </div>
+    </section>
+
+    <div class="legend-strip">
+      <span class="leg-item"><i class="sw-dot p"></i>P (Vertical/Radial)</span>
+      <span class="leg-item"><i class="sw-dot s"></i>S (Horiz. Shear)</span>
+      <span class="leg-item"><i class="sw-dot qw"></i>Low-Q/V Wedge</span>
+      <span class="leg-item"><i class="sw-dot md"></i>Moldova</span>
+    </div>
+  </aside>
+
+  <!-- Bottom Playback & 3-Trace Seismograph Dock -->
+  <footer class="bottom-dock">
+    <div class="playback-col">
+      <div class="playback-controls">
+        <button class="play-btn" id="btn-play" title="Play / Pause (Space)">
+          <svg id="icon-play" width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4" /></svg>
+          <svg id="icon-pause" width="15" height="15" viewBox="0 0 24 24" fill="currentColor" style="display:none"><rect x="6" y="4" width="4" height="16" /><rect x="14" y="4" width="4" height="16" /></svg>
+          <span id="lbl-play">Pause</span>
+        </button>
+        <button class="sec-btn" id="btn-replay" title="Restart from t = 0s (R)">Replay</button>
+
+        <div class="speed-group" role="group" aria-label="Playback speed">
+          <button class="spd-btn" data-speed="0.5">0.5×</button>
+          <button class="spd-btn active" data-speed="1">1×</button>
+          <button class="spd-btn" data-speed="2">2×</button>
+          <button class="spd-btn" data-speed="4">4×</button>
+          <button class="spd-btn" data-speed="8">8×</button>
+          <button class="spd-btn" data-speed="16">16×</button>
+        </div>
+
+        <div class="clock-readout">
+          <span class="clock-t" id="clock-t">T+00.0 s</span>
+        </div>
+      </div>
+
+      <div class="scrubber-wrap">
+        <input type="range" id="timeline" min="0" max="360" step="0.1" value="0" aria-label="Simulation timeline in seconds" />
+        <div class="scrubber-ticks">
+          <span>0s (Rupture)</span>
+          <span>90s</span>
+          <span>180s</span>
+          <span>270s</span>
+          <span>360s</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="seismo-col">
+      <canvas id="seismograph"></canvas>
+    </div>
+  </footer>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
