@@ -34,6 +34,7 @@ import {
   GLSL_Q_WEDGE_CHUNK,
   getMohoDepthKm,
   buildTomographicVranceaSlabGeometry,
+  splitSlabGeometryByFaultPlane,
   buildBackgroundSeismicityGeometry,
   buildOrganicQWedgeGeometry,
   buildQWedgeContourLines,
@@ -891,25 +892,31 @@ export class VranceaScene {
   _buildSingleVranceaSlab() {
     // =========================================================================
     // THE SINGLE, PERMANENT, COMPLEX 3D VRANCEA SUBDUCTED SLAB (52 - 285 km)
-    // Now with:
-    // 1. Resting undeformed wireframe ghost shell (so slip offset is obvious!)
-    // 2. Strong exaggerated reverse-fault shear along the active internal fault
-    // 3. Rock-locked geological strata & strike lines in vOrigPos that visibly
-    //    kink, break, and step vertically across the fault plane!
+    // Physically grounded kinematics (Oncescu & Bonjer 1997; Sperner 2004;
+    // Ismail-Zadeh 2005; Ganas et al. 2010):
+    // 1. Resting undeformed wireframe ghost shell (exact pre-quake reference!)
+    // 2. Watertight 3D fault-plane split along each earthquake's exact strike/dip:
+    //    - Pure shear dislocation parallel to uFaultSlip (Jacobian det = 1.0 ->
+    //      mathematically IMPOSSIBLE to fold, pinch, or break even on 1940!)
+    //    - Hanging Wall (+1, upper-NW) surges UP & SE; Footwall (-1, lower-SE)
+    //      drops DOWN & NW -> visibly elongates the slab vertically (T-axis)
+    //      and steps/thins it horizontally (P-axis)!
+    // 3. Exposed glowing slickenside fault-scarp cut-faces + twin glowing crack rims
+    // 4. Rock-locked 20 km depth strata cleanly severed & stepped across the fault
     // =========================================================================
     this.slabGroup = new THREE.Group();
     this.scene.add(this.slabGroup);
 
-    const slabGeo = buildTomographicVranceaSlabGeometry();
+    this.baseSlabGeo = buildTomographicVranceaSlabGeometry();
 
-    // Resting undeformed ghost wireframe so you see the exact pre-quake silhouette!
+    // Resting undeformed ghost wireframe so pre-quake silhouette vs sheared slab is unmistakable!
     const ghostWire = new THREE.Mesh(
-      slabGeo,
+      this.baseSlabGeo,
       new THREE.MeshBasicMaterial({
         color: 0x38bdf8,
         wireframe: true,
         transparent: true,
-        opacity: 0.085,
+        opacity: 0.11,
         depthWrite: false,
       })
     );
@@ -924,18 +931,78 @@ export class VranceaScene {
       uFaultUpDip: { value: new THREE.Vector3(0, 1, 0) },
       uFaultHalfLen: { value: 2.8 },
       uFaultHalfWid: { value: 1.6 },
-      uSlipOffset: { value: 0.0 },
+      uHalfSlip: { value: 0.0 },
+      uFullSlabCut: { value: 1.0 },
       uProgress: { value: 0.0 },
       uRuptureDir2D: { value: new THREE.Vector2(1, 0) },
       uBilateral: { value: 0.0 },
       uQuakeColor: { value: new THREE.Color(0xef4444) },
     };
 
+    // Shared zero-folding fault-block shear displacement chunk (used identically by slab + crack rim!)
+    const SLAB_DISPLACE_GLSL = /* glsl */ `
+      struct SlabDispResult {
+        vec3 pos;
+        float slipMag;
+        float frontFlash;
+        float localTrig;
+        float dNormal;
+      };
+
+      SlabDispResult computeSlabDisplace(vec3 basePos, float blockSide) {
+        vec3 rel = basePos - uFaultCenter;
+        float dNormal = dot(rel, uFaultNormal);
+        float dStrike = dot(rel, uFaultStrike);
+        float dUpDip = dot(rel, uFaultUpDip);
+
+        // Progressive rupture sweep strictly along strike (perp to up-dip slip -> ZERO folding during sweep!)
+        float frontMetric;
+        if (uBilateral > 0.5) {
+          frontMetric = clamp(abs(dStrike) / max(1.6, uFaultHalfLen * 1.15), 0.0, 1.0) * 0.86;
+        } else {
+          float dirSign = (uRuptureDir2D.x >= 0.0) ? 1.0 : -1.0;
+          frontMetric = clamp((dStrike * dirSign) / max(1.8, uFaultHalfLen * 1.2) * 0.5 + 0.5, 0.0, 1.0);
+        }
+
+        float localTrig = smoothstep(frontMetric - 0.25, frontMetric + 0.30, uProgress * 1.30);
+        float df = (frontMetric - uProgress * 1.12) / 0.15;
+        float frontFlash =
+          exp(-df * df) *
+          smoothstep(0.0, 0.05, uProgress) *
+          (1.0 - smoothstep(0.92, 1.02, uProgress));
+
+        float slipMag;
+        if (uFullSlabCut > 0.5) {
+          // Giant M7+ slab-shearing rupture: rigid block offset + smooth elastic shear across dNormal.
+          // Because uFaultSlip ⊥ uFaultNormal, det(I + grad u) === 1.0 everywhere (zero inversion possible!).
+          float elasticShear = 0.74 + 0.26 * exp(-0.18 * dNormal * dNormal);
+          slipMag = uHalfSlip * localTrig * elasticShear;
+        } else {
+          // Compact M5.2-6.0 internal slab fracture: smooth localized patch bounded so max |du/ds| <= 0.22 << 1!
+          float elasticShear = 0.65 + 0.35 * exp(-0.22 * dNormal * dNormal);
+          float sNorm = dStrike / max(2.2, uFaultHalfLen * 1.85);
+          float uNorm = dUpDip / 3.2;
+          float patchWeight = exp(-0.5 * sNorm * sNorm - 0.5 * uNorm * uNorm);
+          slipMag = min(1.15, uHalfSlip) * localTrig * elasticShear * patchWeight;
+        }
+
+        SlabDispResult r;
+        r.pos = basePos + uFaultSlip * (blockSide * slipMag);
+        r.slipMag = slipMag;
+        r.frontFlash = frontFlash;
+        r.localTrig = localTrig;
+        r.dNormal = dNormal;
+        return r;
+      }
+    `;
+
     const slabMat = new THREE.ShaderMaterial({
       uniforms: this.slabUniforms,
       vertexShader: /* glsl */ `
         attribute float aDepthKm;
         attribute float aCore;
+        attribute float aBlockSide;
+        attribute float aIsCutFace;
 
         uniform vec3 uFaultCenter;
         uniform vec3 uFaultNormal;
@@ -944,115 +1011,126 @@ export class VranceaScene {
         uniform vec3 uFaultUpDip;
         uniform float uFaultHalfLen;
         uniform float uFaultHalfWid;
-        uniform float uSlipOffset;
+        uniform float uHalfSlip;
+        uniform float uFullSlabCut;
         uniform float uProgress;
         uniform vec2 uRuptureDir2D;
         uniform float uBilateral;
 
         varying float vDepthKm;
         varying float vCore;
-        varying float vStrain;
         varying float vSide;
-        varying float vDispAmt;
+        varying float vIsCutFace;
+        varying float vSlipMag;
+        varying float vFrontFlash;
+        varying float vNearCrack;
         varying vec3 vOrigPos;
         varying vec3 vNormal;
         varying vec3 vViewDir;
 
+        ${SLAB_DISPLACE_GLSL}
+
         void main() {
-          vec3 p = position;
           vOrigPos = position;
+          SlabDispResult d = computeSlabDisplace(position, aBlockSide);
 
-          vec3 rel = p - uFaultCenter;
-          float dNormal = dot(rel, uFaultNormal);   // >0 NW hanging wall, <0 SE footwall
-          float dStrike = dot(rel, uFaultStrike);
-          float dUpDip = dot(rel, uFaultUpDip);
-
-          vec2 uvPatch = vec2(dStrike / max(1.0, uFaultHalfLen), dUpDip / max(1.0, uFaultHalfWid));
-          float patchDist = length(uvPatch);
-
-          // Progressive rupture sweep across the slab
-          float frontMetric;
-          if (uBilateral > 0.5) {
-            frontMetric = patchDist * 0.78;
-          } else {
-            vec2 d2 = normalize(uRuptureDir2D);
-            frontMetric = clamp(dot(uvPatch, d2) * 0.42 + 0.5, 0.0, 1.15);
-          }
-          float localTrig = smoothstep(frontMetric - 0.16, frontMetric + 0.22, uProgress * 1.22);
-
-          // Wide, unmistakable exaggerated elastic dislocation across the single slab!
-          // Whole hanging-wall block NW of the fault patch thrusts UP & SE while
-          // the SE footwall block drops DOWN & NW, creating a visible fault step/tear!
-          float spatialEnv = exp(-0.14 * patchDist * patchDist) * exp(-0.022 * dNormal * dNormal);
-          float stepSign = tanh(dNormal * 3.4);
-          // Slight outward thrust bulge perpendicular to fault so silhouette change is unmistakable
-          float dispMag = uSlipOffset * 2.45 * localTrig * spatialEnv * (stepSign * 0.62 + 0.08);
-          float bulgeNormal = uSlipOffset * 0.35 * localTrig * spatialEnv * stepSign;
-
-          p += uFaultSlip * dispMag + uFaultNormal * bulgeNormal;
-
-          float nearPlane = exp(-1.35 * dNormal * dNormal);
-          float inPatch = exp(-0.48 * patchDist * patchDist);
-          vStrain = clamp(nearPlane * inPatch * localTrig * min(1.0, abs(uSlipOffset) * 1.1), 0.0, 1.0);
-          vSide = stepSign;
-          vDispAmt = abs(dispMag);
           vDepthKm = aDepthKm;
           vCore = aCore;
+          vSide = aBlockSide;
+          vIsCutFace = aIsCutFace;
+          vSlipMag = d.slipMag;
+          vFrontFlash = d.frontFlash;
+          vNearCrack = exp(-14.0 * d.dNormal * d.dNormal) * smoothstep(0.03, 0.25, d.slipMag);
 
-          vec4 wp = modelMatrix * vec4(p, 1.0);
+          vec4 wp = modelMatrix * vec4(d.pos, 1.0);
           vNormal = normalize(mat3(modelMatrix) * normal);
           vViewDir = normalize(cameraPosition - wp.xyz);
           gl_Position = projectionMatrix * viewMatrix * wp;
         }
       `,
       fragmentShader: /* glsl */ `
+        uniform vec3 uFaultCenter;
+        uniform vec3 uFaultNormal;
+        uniform vec3 uFaultSlip;
         uniform vec3 uQuakeColor;
 
         varying float vDepthKm;
         varying float vCore;
-        varying float vStrain;
         varying float vSide;
-        varying float vDispAmt;
+        varying float vIsCutFace;
+        varying float vSlipMag;
+        varying float vFrontFlash;
+        varying float vNearCrack;
         varying vec3 vOrigPos;
         varying vec3 vNormal;
         varying vec3 vViewDir;
 
         void main() {
           float ndv = abs(dot(vNormal, vViewDir));
-          float fresnel = pow(1.0 - ndv, 1.9);
-          float lambert = 0.46 + 0.54 * max(0.0, dot(vNormal, normalize(vec3(0.45, 0.72, 0.52))));
+          float fresnel = pow(1.0 - ndv, 1.85);
+          float lambert = 0.48 + 0.52 * max(0.0, dot(vNormal, normalize(vec3(0.45, 0.72, 0.52))));
 
-          vec3 neckCol = vec3(0.14, 0.44, 0.64);
+          // Exposed sheared fault-scarp cut-face (cataclasite & slickenside slip striations!)
+          if (vIsCutFace > 0.5) {
+            if (vSlipMag < 0.025) discard;
+
+            // Project pre-quake coordinates perpendicular to uFaultSlip to draw crisp slickenside grooves!
+            vec3 rel = vOrigPos - uFaultCenter;
+            vec3 perpAxis = normalize(cross(uFaultNormal, uFaultSlip));
+            float perpCoord = dot(rel, perpAxis);
+            float alongCoord = dot(rel, uFaultSlip);
+            float stria = 0.5 + 0.5 * sin(perpCoord * 26.0 + sin(alongCoord * 4.0) * 0.45);
+            float fineStria = 0.5 + 0.5 * sin(perpCoord * 68.0);
+            float grooves = smoothstep(0.35, 0.92, stria * 0.72 + fineStria * 0.28);
+
+            // Base sheared mantle rock tinted hot amber/quake-color, blazing white-gold at active rupture front
+            vec3 coolScarp = mix(vec3(0.18, 0.36, 0.62), uQuakeColor, 0.68);
+            vec3 hotScarp = mix(uQuakeColor, vec3(1.0, 0.94, 0.68), 0.72);
+            vec3 scarpCol = mix(coolScarp, hotScarp, clamp(vFrontFlash * 0.95 + 0.28, 0.0, 1.0));
+            scarpCol *= (0.72 + 0.45 * grooves) * (0.75 + 0.35 * lambert);
+            scarpCol += vec3(1.0, 0.88, 0.56) * (grooves * 0.32 + vFrontFlash * 0.48);
+
+            float fadeIn = smoothstep(0.025, 0.18, vSlipMag);
+            gl_FragColor = vec4(scarpCol, clamp(0.76 + vFrontFlash * 0.20, 0.0, 0.96) * fadeIn);
+            return;
+          }
+
+          // Outer Vrancea slab shell (depth-graded cold lithosphere + HW/FW contrast + rock-locked strata)
+          vec3 neckCol = vec3(0.14, 0.44, 0.66);
           vec3 coreCol = vec3(0.10, 0.35, 0.84);
-          vec3 rootCol = vec3(0.11, 0.14, 0.34);
+          vec3 rootCol = vec3(0.11, 0.14, 0.36);
 
           vec3 baseCol = mix(rootCol, coreCol, vCore);
           float neckBlend = 1.0 - smoothstep(58.0, 82.0, vDepthKm);
           baseCol = mix(baseCol, neckCol, neckBlend);
 
-          // Distinct visual contrast between NW Hanging Wall (+vSide: bright cyan-blue thrusting UP)
-          // and SE Footwall (-vSide: deeper slate dropping DOWN) during slip!
-          float slipHighlight = min(1.0, vDispAmt * 0.45);
-          vec3 hwTint = vec3(0.22, 0.72, 1.0);
-          vec3 fwTint = vec3(0.12, 0.18, 0.38);
-          baseCol = mix(baseCol, (vSide > 0.0) ? hwTint : fwTint, slipHighlight * 0.42);
+          // Clear visual distinction as blocks shear:
+          // NW Hanging Wall (+1) brightens crisp cyan-blue as it thrusts UP & SE;
+          // SE Footwall (-1) deepens slate-indigo as the heavy keel drops DOWN & NW!
+          float slipContrast = smoothstep(0.05, 0.75, vSlipMag);
+          vec3 hwTint = vec3(0.24, 0.74, 1.0);
+          vec3 fwTint = vec3(0.10, 0.18, 0.44);
+          baseCol = mix(baseCol, (vSide > 0.0) ? hwTint : fwTint, slipContrast * 0.48);
 
-          // Rock-locked geological strata (every 20 km in ORIGINAL pre-quake depth vOrigPos.y)
-          // + vertical markers every 20 km along strike -> visibly KINK & OFFSET across the fault!
+          // Rock-locked geological strata every 20 km in PRE-QUAKE depth vOrigPos.y
+          // -> cleanly sever and step vertically across the diagonal fault cut!
           float strataBand = abs(fract(vOrigPos.y / 2.0) - 0.5);
-          float strataLine = 1.0 - smoothstep(0.42, 0.50, strataBand);
+          float strataLine = 1.0 - smoothstep(0.41, 0.50, strataBand);
           float strikeBand = abs(fract((vOrigPos.x + vOrigPos.z) / 2.2) - 0.5);
           float strikeLine = 1.0 - smoothstep(0.44, 0.50, strikeBand);
 
-          float seismBound = exp(-pow((vDepthKm - 70.0) / 2.2, 2.0)) + exp(-pow((vDepthKm - 180.0) / 2.5, 2.0));
+          float d70 = (vDepthKm - 70.0) / 2.2;
+          float d180 = (vDepthKm - 180.0) / 2.5;
+          float seismBound = exp(-d70 * d70) + exp(-d180 * d180);
 
           vec3 col = baseCol * lambert;
-          col += vec3(0.40, 0.78, 1.0) * (fresnel * 0.65 + strataLine * 0.28 + strikeLine * 0.14 + seismBound * 0.32);
+          col += vec3(0.44, 0.82, 1.0) * (fresnel * 0.65 + strataLine * 0.34 + strikeLine * 0.14 + seismBound * 0.30);
 
-          // Glowing frictional shear rupture band right where hanging wall & footwall slide past each other!
-          col = mix(col, mix(uQuakeColor, vec3(1.0, 0.92, 0.60), vStrain * 0.55), vStrain * 0.88);
+          // Glowing incandescent fracture seam right along the severed fault rim
+          float seamGlow = vNearCrack * (0.58 + 0.42 * vFrontFlash);
+          col = mix(col, mix(uQuakeColor, vec3(1.0, 0.94, 0.68), 0.55), clamp(seamGlow, 0.0, 0.92));
 
-          float alpha = clamp(0.48 + fresnel * 0.42 + vStrain * 0.35 + strataLine * 0.12, 0.30, 0.94);
+          float alpha = clamp(0.52 + fresnel * 0.40 + seamGlow * 0.32 + strataLine * 0.12, 0.34, 0.94);
           gl_FragColor = vec4(col, alpha);
         }
       `,
@@ -1061,9 +1139,93 @@ export class VranceaScene {
       side: THREE.FrontSide,
     });
 
-    this.slabMesh = new THREE.Mesh(slabGeo, slabMat);
+    this.slabMesh = new THREE.Mesh(new THREE.BufferGeometry(), slabMat);
+    this.slabMesh.frustumCulled = false;
     this.slabMesh.renderOrder = 2;
     this.slabGroup.add(this.slabMesh);
+
+    // Twin incandescent fault-scarp rim lines that split cleanly apart with Hanging Wall & Footwall!
+    const rimMat = new THREE.ShaderMaterial({
+      uniforms: this.slabUniforms,
+      vertexShader: /* glsl */ `
+        attribute float aBlockSide;
+
+        uniform vec3 uFaultCenter;
+        uniform vec3 uFaultNormal;
+        uniform vec3 uFaultSlip;
+        uniform vec3 uFaultStrike;
+        uniform vec3 uFaultUpDip;
+        uniform float uFaultHalfLen;
+        uniform float uFaultHalfWid;
+        uniform float uHalfSlip;
+        uniform float uFullSlabCut;
+        uniform float uProgress;
+        uniform vec2 uRuptureDir2D;
+        uniform float uBilateral;
+
+        varying float vSlipMag;
+        varying float vFrontFlash;
+
+        ${SLAB_DISPLACE_GLSL}
+
+        void main() {
+          SlabDispResult d = computeSlabDisplace(position, aBlockSide);
+          vSlipMag = d.slipMag;
+          vFrontFlash = d.frontFlash;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(d.pos, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uQuakeColor;
+        varying float vSlipMag;
+        varying float vFrontFlash;
+
+        void main() {
+          if (vSlipMag < 0.025) discard;
+          vec3 col = mix(uQuakeColor, vec3(1.0, 0.95, 0.72), 0.48 + 0.52 * vFrontFlash);
+          float alpha = smoothstep(0.025, 0.20, vSlipMag) * (0.72 + 0.28 * vFrontFlash);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.slabRimLines = new THREE.LineSegments(new THREE.BufferGeometry(), rimMat);
+    this.slabRimLines.frustumCulled = false;
+    this.slabRimLines.renderOrder = 4;
+    this.slabGroup.add(this.slabRimLines);
+
+    // Subtle 3D Tectonic Stress Regime Cues (Sperner 2004; Ismail-Zadeh 2005):
+    // - Vertical T-axis gravitational slab-pull arrow at deep keel (-285 km)
+    // - Horizontal P-axis across-slab squeezing arrows on NW & SE flanks (~125 km)
+    this.stressAxesGroup = new THREE.Group();
+    const tAxisDown = new THREE.ArrowHelper(
+      new THREE.Vector3(0, -1, 0),
+      new THREE.Vector3(-1.4, -27.8, -0.3),
+      3.8,
+      0x38bdf8,
+      1.05,
+      0.62
+    );
+    const pAxisNW = new THREE.ArrowHelper(
+      new THREE.Vector3(0.74, 0, 0.67).normalize(),
+      new THREE.Vector3(-5.8, -12.5, -4.6),
+      2.7,
+      0xf59e0b,
+      0.85,
+      0.52
+    );
+    const pAxisSE = new THREE.ArrowHelper(
+      new THREE.Vector3(-0.74, 0, -0.67).normalize(),
+      new THREE.Vector3(5.6, -12.5, 4.4),
+      2.7,
+      0xf59e0b,
+      0.85,
+      0.52
+    );
+    this.stressAxesGroup.add(tAxisDown, pAxisNW, pAxisSE);
+    this.slabGroup.add(this.stressAxesGroup);
 
     // Permanent background micro-seismicity nest inside 70-175 km core
     const seisGeo = buildBackgroundSeismicityGeometry(240);
@@ -1147,22 +1309,22 @@ export class VranceaScene {
     this.rupturePatchMesh.renderOrder = 5;
     this.activeFaultGroup.add(this.rupturePatchMesh);
 
-    // Animated 3D Slip Vector Arrows (dynamically slide & grow as hanging wall thrusts UP-SE!)
+    // Animated 3D Slip Vector Arrows (dynamically ride the Hanging Wall UP-SE & Footwall DOWN-NW!)
     this.hwArrow = new THREE.ArrowHelper(
       new THREE.Vector3(0, 1, 0),
-      new THREE.Vector3(0, 0, 2.0),
+      new THREE.Vector3(0, 0, 2.3),
       4.2,
       0x38bdf8,
-      1.1,
-      0.62
+      1.15,
+      0.65
     );
     this.fwArrow = new THREE.ArrowHelper(
       new THREE.Vector3(0, -1, 0),
-      new THREE.Vector3(0, 0, -2.0),
+      new THREE.Vector3(0, 0, -2.3),
       4.2,
       0x94a3b8,
-      1.1,
-      0.62
+      1.15,
+      0.65
     );
     this.activeFaultGroup.add(this.hwArrow);
     this.activeFaultGroup.add(this.fwArrow);
@@ -1817,11 +1979,33 @@ export class VranceaScene {
     const sScene = enuToSceneVec(strikeENU).normalize();
     const upDipScene = enuToSceneVec(downDipENU).negate().normalize();
 
-    // Center the active fault patch on the non-trigger main asperities
+    // Center the active fault plane on the moment-weighted 3D centroid of main asperities!
     const majorSubs = quake.subEvents.filter((s) => !s.isTrigger);
-    const centerSub = majorSubs[Math.floor(majorSubs.length / 2)] || quake.subEvents[0];
-    const centerPos = geoToWorld(centerSub.lat, centerSub.lon, centerSub.depthKm);
-    const centerVec = new THREE.Vector3(centerPos.x, centerPos.y, centerPos.z);
+    const centroidSrc = majorSubs.length ? majorSubs : quake.subEvents;
+    let wSum = 0, cx = 0, cy = 0, cz = 0;
+    for (const s of centroidSrc) {
+      const sp = geoToWorld(s.lat, s.lon, s.depthKm);
+      const w = Math.max(0.01, s.weight * s.weight);
+      cx += sp.x * w;
+      cy += sp.y * w;
+      cz += sp.z * w;
+      wSum += w;
+    }
+    const centerVec = new THREE.Vector3(cx / wSum, cy / wSum, cz / wSum);
+
+    // Split the single fixed tomographic Vrancea slab cleanly along this earthquake's exact 3D fault plane (< 3 ms)!
+    const { splitGeo, rimGeo } = splitSlabGeometryByFaultPlane(
+      this.baseSlabGeo,
+      centerVec,
+      nScene,
+      sScene,
+      upDipScene
+    );
+    if (this.slabMesh.geometry) this.slabMesh.geometry.dispose();
+    this.slabMesh.geometry = splitGeo;
+    if (this.slabRimLines.geometry) this.slabRimLines.geometry.dispose();
+    this.slabRimLines.geometry = rimGeo;
+    this.stressAxesGroup.visible = !quake.isCrustal;
 
     const basis = new THREE.Matrix4().makeBasis(sScene, upDipScene, nScene);
     this.activeFaultGroup.position.copy(centerVec);
@@ -1850,6 +2034,7 @@ export class VranceaScene {
     this.slabUniforms.uFaultUpDip.value.copy(upDipScene);
     this.slabUniforms.uFaultHalfLen.value = fLenScene * 0.5;
     this.slabUniforms.uFaultHalfWid.value = fWidScene * 0.5;
+    this.slabUniforms.uFullSlabCut.value = !quake.isCrustal && quake.mw >= 6.8 ? 1.0 : 0.0;
     this.slabUniforms.uRuptureDir2D.value.copy(rupt2D);
     this.slabUniforms.uBilateral.value = quake.directivityMode === 'bilateral' ? 1.0 : 0.0;
     this.slabUniforms.uQuakeColor.value.set(quake.colorHex);
@@ -2014,26 +2199,36 @@ export class VranceaScene {
     const quake = this.currentQuake;
     const ruptureProgress = Math.max(0, Math.min(1, tSec / quake.durationSec));
     const smoothSlip = ruptureProgress * ruptureProgress * (3 - 2 * ruptureProgress);
-    const shudder =
-      tSec > 0 && tSec < quake.durationSec + 4
-        ? Math.sin(tSec * 14) * 0.08 * Math.exp(-Math.max(0, tSec - quake.durationSec) * 0.6)
+    // Subtle damped coseismic elastic rebound ringing right at rupture arrest (never vibrates endlessly!)
+    const rebound =
+      tSec > 0 && tSec < quake.durationSec + 5.0
+        ? Math.sin(tSec * 10.5) *
+          0.055 *
+          Math.exp(-Math.max(0, tSec - quake.durationSec) * 0.85) *
+          Math.min(1.0, tSec / 0.8)
         : 0;
-    // Scale slip visually so M5.2-6.0 localized slab shear is still cleanly legible (zero slab coupling for crustal 2014!)
-    const slipNorm = Math.pow(Math.max(0.14, quake.slipMeters) / 3.0, 0.42);
-    const slipOffset = (smoothSlip + shudder) * this.slipExag * slipNorm;
 
-    // Update localized elastic shear inside the SINGLE FIXED slab (0 for crustal 2014 above Moho!)
-    this.slabUniforms.uSlipOffset.value = quake.isCrustal ? 0.0 : slipOffset;
+    // Clean, non-folding half-slip amplitude:
+    // - Giant M7+ quakes (1940, 1977, 1986, 1990): full-slab diagonal shear step (~24-31 km visual step at 1.85x)
+    // - Compact M5.2-6.0 slab quakes: localized internal shear step (~15-19 km visual step at 1.85x)
+    // - Crustal 2014 (39 km Moho): 0 slab deformation (deep slab stays completely intact!)
+    const isFullCut = !quake.isCrustal && quake.mw >= 6.8;
+    const baseHalfSlip = isFullCut
+      ? 0.34 + 0.28 * Math.pow(Math.max(0.5, quake.slipMeters) / 3.0, 0.55)
+      : 0.26 + 0.22 * Math.pow(Math.max(0.10, quake.slipMeters) / 0.42, 0.55);
+    const halfSlip = Math.max(0, smoothSlip + rebound) * this.slipExag * baseHalfSlip;
+
+    this.slabUniforms.uHalfSlip.value = quake.isCrustal ? 0.0 : halfSlip;
     this.slabUniforms.uProgress.value = ruptureProgress;
     this.ruptureUniforms.uProgress.value = ruptureProgress;
     this.hypoLight.intensity = 0.75 + 2.5 * Math.sin(Math.min(1, ruptureProgress) * Math.PI);
 
-    // Dynamically slide & stretch the Hanging-Wall (UP-SE) & Footwall (DOWN-NW) slip arrows!
+    // Dynamically slide & stretch the Hanging-Wall (UP-SE) & Footwall (DOWN-NW) slip arrows with the blocks!
     if (this.localSlipDir) {
-      const arrowShift = slipOffset * 1.45;
-      this.hwArrow.position.set(0, 0, 2.05).addScaledVector(this.localSlipDir, arrowShift * 0.65);
-      this.fwArrow.position.set(0, 0, -2.05).addScaledVector(this.localSlipDir, -arrowShift * 0.55);
-      const len = 3.2 + Math.abs(slipOffset) * 1.25;
+      const arrowShift = Math.min(2.6, halfSlip);
+      this.hwArrow.position.set(0, 0, 2.35).addScaledVector(this.localSlipDir, arrowShift * 0.85);
+      this.fwArrow.position.set(0, 0, -2.35).addScaledVector(this.localSlipDir, -arrowShift * 0.85);
+      const len = 3.2 + arrowShift * 1.15;
       this.hwArrow.setLength(len, 1.15, 0.65);
       this.fwArrow.setLength(len, 1.15, 0.65);
     }
@@ -2239,8 +2434,8 @@ export class VranceaScene {
         target: new THREE.Vector3(-2.5, -7.5, -1.5),
       },
       slab: {
-        pos: new THREE.Vector3(17, -7.5, 19),
-        target: new THREE.Vector3(0, -13.0, 0),
+        pos: new THREE.Vector3(-13.5, -8.5, 24.5),
+        target: new THREE.Vector3(0, -13.5, 0),
       },
       crossSection: {
         pos: new THREE.Vector3(36, 1.5, 34),

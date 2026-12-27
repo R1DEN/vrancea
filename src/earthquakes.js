@@ -80,7 +80,7 @@ export const EARTHQUAKES = {
     summary:
       'Largest 20th-century Vrancea shock. A massive deep (~138 km) bilateral reverse rupture broke three huge M7+ asperities across ~60 km of the lower slab. Steep S-waves devastated BOTH Bucharest (SW, Carlton collapse, MSK VIII–IX) and Chișinău (NE, MSK VII–VIII), while the hot Low-Q Transylvanian wedge still absorbed ~85% of S-wave energy heading NW toward Cluj.',
     slabMotionText:
-      'Inside the fixed slab, a huge deep patch (120–160 km) sheared in reverse thrust (~4.2 m): the NW hanging-wall shoulder lurches UP & SE while the heavy lower slab root drops DOWN & NW.',
+      'Vertical slab-pull stretching (T-axis) + horizontal across-slab squeezing (P-axis) sheared the slab diagonally along a 62° NW-dipping reverse fault (~4.2 m real slip, Oncescu & Bonjer 1997): the upper-NW hanging wall lurches UP & SE while the heavy lower-SE keel drops DOWN & NW, leaving a permanent stepped fault offset.',
     historicalNote: {
       bucharest: 'MSK VIII–IX • Carlton block collapsed',
       chisinau: 'MSK VII–VIII • Heavy damage & collapses',
@@ -124,7 +124,7 @@ export const EARTHQUAKES = {
     summary:
       'After a tiny M5.0 foreshock at 0s, THREE massive M6.9 → M7.2 → M7.3 asperities broke sequentially SW and downward over ~14 s (Müller et al., 1978). Each shock launched a giant transverse S-wave that stacked constructively SW into Bucharest’s soft basin (~1.5 s horizontal sway, 32 collapses, MSK VIII+), while Chișinău sat in the backward shadow.',
     slabMotionText:
-      'Steep reverse thrust (strike 220°, dip 68° NW): as the cascade ripped 55 km SW (S1 → S2 → S3), the NW hanging-wall shoulder surged UP & SE (~3.1 m), shearing the rock strata across the fault.',
+      'Steep 68° NW-dipping reverse shear (strike 220°, ~3.1 m slip; Müller et al. 1978, Ganas et al. 2010): the fracture ripped 55 km SW (S1 → S2 → S3), thrusting the upper-NW hanging wall UP & SE while the massive lower-SE footwall dropped DOWN & NW to elongate the sinking slab.',
     historicalNote: {
       bucharest: 'MSK VIII+ • ~0.22g horiz. sway • 1,424 fatalities',
       chisinau: 'MSK VI • Backward directivity shadow',
@@ -166,7 +166,7 @@ export const EARTHQUAKES = {
     summary:
       'Mirror image of 1977 in rupture direction: a deep M6.6 SW nucleation at 131 km triggered a dominant M7.0 asperity burst rupturing unilaterally NE & upward along strike 240°. Transverse S-waves beamed straight down Focșani–Iași–Chișinău (MSK VII–VIII in Chișinău), while Bucharest sat behind the rupture (~0.10g) and Cluj was 85% shielded by the Low-Q wedge.',
     slabMotionText:
-      'Deep slab reverse shear (121–131 km, strike 240°, dip 72° NW): the internal fault tore NE & upward inside the fixed slab, driving the hanging wall UP & SSE (~1.9 m).',
+      'Deep 72° NW-dipping reverse shear (121–131 km, strike 240°, ~1.9 m slip; triggered by 1977 stress transfer per Ganas et al. 2010): the crack unzipped NE & upward, stepping the hanging wall UP & SSE as the deep slab keel dropped DOWN & NNW.',
     historicalNote: {
       bucharest: 'MSK VI–VII • ~0.10g • Backward directivity',
       chisinau: 'MSK VII–VIII • Direct NE beam, heavy damage',
@@ -208,7 +208,7 @@ export const EARTHQUAKES = {
     summary:
       'Upper-slab reverse doublet (M6.7 at 91 km + M6.6 pulse at 84 km; followed 14h later by a May 31 Mw 6.4 conjugate NW–SE shock). Unlike 1977 or 1986, May 30 radiated broadly in both SW and NE directions—producing ~0.10–0.14g in Bucharest, ~0.16–0.22g in Focșani/Buzău, and ~0.12–0.15g in Iași & Chișinău.',
     slabMotionText:
-      'Upper-slab bilateral thrust (84–91 km, strike 225°, dip 72° NW): broad ~1.2 m slip near the top of the brittle core.',
+      'Upper-slab 72° NW-dipping reverse thrust (84–91 km, strike 225°, ~1.2 m slip): bilateral shear stepping near the upper brittle core under vertical slab-pull tension (Sperner et al. 2004).',
     historicalNote: {
       bucharest: 'MSK VI–VII • ~0.10–0.14g recorded (INCERC)',
       chisinau: 'MSK VI–VII • ~0.12–0.15g • Broad shaking',
